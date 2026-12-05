@@ -1,21 +1,35 @@
-## TemplateDevEnv
-_For Kotlin see [TemplateDevEnvKt](https://github.com/CleanroomMC/TemplateDevEnvKt)_
+# AudioFix
 
-Template workspace for modding Minecraft 1.12.2. Licensed under MIT, it is made for public use.
+Minecraft 1.12.2 Forge 客户端模组：自动跟随 Windows / macOS 的系统默认音频输出。
 
-This template runs on **Java 25**, **Gradle 9.7.0** + **[RetroFuturaGradle](https://github.com/GTNewHorizons/RetroFuturaGradle) 2.0.3** + **Forge 14.23.5.2847**.
+将 `audiofix-1.0.0.jar` 放入客户端 `mods` 目录即可，服务端无需安装，不需要 MixinBooter 等额外前置。
 
-With **coremod and mixin support** that is easy to configure.
+```text
+Windows：MMDevice 默认多媒体播放端点
+macOS：Core Audio 默认输出设备
+                  ↓
+后台每秒检测，连续两次结果一致
+                  ↓
+客户端主线程重载 SoundManager
+                  ↓
+OpenAL 重新打开默认输出
+```
 
-### Instructions:
+- 正常约 1～2 秒检测到切换；声音重载之间至少间隔 5 秒，等待声音初始化完成后再处理下一次切换。
+- 设备短暂消失时等待恢复；主菜单、暂停菜单和游戏中均会检测。
+- 重载会停止当前声音，音乐、唱片或模组的持续音效可能需要重新触发，不保证无缝续播。
+- 使用游戏提供的 JNA 和 OpenAL。macOS Apple Silicon 需要启动器本身提供兼容架构的 Java、JNA 与 LWJGL 原生库。
+- 若使用系统的单应用输出覆盖或自定义 OpenAL 固定输出，请将其恢复为跟随默认输出。
+- 暂不支持 Linux 和安卓；这些平台上自动检测不会启动。
 
-1. Click `use this template` at the top.
-2. Clone the repository that you have created with this template to your local machine.
-3. Make sure IDEA is using Java 25 for Gradle before you sync the project. Verify this by going to IDEA's `Settings > Build, Execution, Deployment > Build Tools > Gradle > Gradle JVM`.
-4. Open the project folder in IDEA. When prompted, click "Load Gradle Project" as it detects the `build.gradle`, if you weren't prompted, right-click the project's `build.gradle` in IDEA, select `Link Gradle Project`, after completion, hit `Refresh All` in the gradle tab on the right.
-5. Run gradle tasks such as `runClient` and `runServer` in the IDEA gradle tab, or use the auto-imported run configurations like `1. Run Client`.
+## 构建
 
-### Notes:
-- Dependencies script in [gradle/scripts/dependencies.gradle](gradle/scripts/dependencies.gradle), explanations are commented in the file.
-- Publishing script in [gradle/scripts/publishing.gradle](gradle/scripts/publishing.gradle).
-- When writing Mixins on IntelliJ, it is advisable to use latest [MinecraftDev Fork for RetroFuturaGradle](https://github.com/eigenraven/MinecraftDev/releases).
+Gradle 运行环境使用 JDK 25，项目沿用模板的 Java 8 编译工具链。
+
+```powershell
+.\gradlew.bat build --console=plain
+```
+
+```sh
+./gradlew build --console=plain
+```
