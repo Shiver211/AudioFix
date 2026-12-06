@@ -1,6 +1,7 @@
 package com.shiver.audiofix.audio;
 
 import com.shiver.audiofix.AudioFix;
+import com.shiver.audiofix.compat.musictriggers.MusicTriggersAudio;
 import net.minecraftforge.common.config.Configuration;
 import org.lwjgl.LWJGLException;
 import org.lwjgl.openal.AL;
@@ -72,11 +73,14 @@ public final class AudioOutput {
             AudioFix.LOGGER.warn("指定音频设备不可用，暂时使用系统默认：{}", preferred);
             AL.destroy();
             BundledOpenAl.create(null);
+            ALC10.alcGetError(null);
             preferred = "";
         }
         hooked = true;
-        AudioFix.LOGGER.info("声音输出已初始化：{}；音频库：{}",
-                preferred.isEmpty() ? "跟随系统默认" : preferred, AL10.alGetString(AL10.AL_VERSION));
+        String actual = DeviceEnumeration.current(preferred);
+        MusicTriggersAudio.outputChanged(actual);
+        AudioFix.LOGGER.info("声音输出已初始化：{}；实际设备：{}；音频库：{}",
+                preferred.isEmpty() ? "跟随系统默认" : preferred, actual, AL10.alGetString(AL10.AL_VERSION));
     }
 
     /** 仅在主线程确认声音系统加载完成后调用，避免与 OpenAL 的销毁/重建并发。 */

@@ -44,6 +44,7 @@ class BundledOpenAlTest {
             AudioOutput.refreshDevices();
             List<String> devices = new ArrayList<>(AudioOutput.SELECTION.devices());
             assertFalse(devices.isEmpty(), "原生验证需要至少一个可用输出设备");
+            assertTrue(devices.contains(DeviceEnumeration.current("")), "实际设备名应能匹配枚举结果");
             System.out.println("实际可选音频设备：" + devices);
             for (String device : devices) {
                 AL.destroy();
@@ -52,6 +53,7 @@ class BundledOpenAlTest {
                 BundledOpenAl.create(device);
                 assertNotNull(AL.getDevice());
                 assertNotNull(AL.getContext());
+                assertEquals(device, DeviceEnumeration.current(device));
                 assertTrue(AL10.alGetString(AL10.AL_VERSION).contains(BundledOpenAl.VERSION));
                 System.out.println("已直接打开设备：" + device);
                 assertEquals(previousPath, System.getProperty("org.lwjgl.librarypath"));
@@ -79,6 +81,7 @@ class BundledOpenAlTest {
             assertTrue(AL.isCreated());
             assertTrue(AL10.alGetString(AL10.AL_VERSION).contains(BundledOpenAl.VERSION));
             assertEquals("AudioFix-test-disconnected-device", AudioOutput.SELECTION.preferred());
+            assertTrue(devices.contains(DeviceEnumeration.current("")), "回退后应返回实际设备名");
             assertEquals(previousPath, System.getProperty("org.lwjgl.librarypath"));
         } finally {
             AL.destroy();

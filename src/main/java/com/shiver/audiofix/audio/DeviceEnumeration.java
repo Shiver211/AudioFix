@@ -1,6 +1,8 @@
 package com.shiver.audiofix.audio;
 
+import org.lwjgl.openal.AL;
 import org.lwjgl.openal.ALC10;
+import org.lwjgl.openal.ALC11;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -14,6 +16,17 @@ final class DeviceEnumeration {
 
     static boolean usesLwjgl3() {
         return STRING_LIST != null;
+    }
+
+    static String current(String openedDevice) {
+        boolean all = ALC10.alcIsExtensionPresent(AL.getDevice(), "ALC_ENUMERATE_ALL_EXT");
+        if (all && !usesLwjgl3()) {
+            // LWJGL 2 会把 ALL_DEVICES 的单个设备名误读为列表，避免越界读取。
+            return openedDevice.isEmpty()
+                    ? ALC10.alcGetString(null, ALC11.ALC_DEFAULT_ALL_DEVICES_SPECIFIER) : openedDevice;
+        }
+        return ALC10.alcGetString(AL.getDevice(),
+                all ? ALC11.ALC_ALL_DEVICES_SPECIFIER : ALC10.ALC_DEVICE_SPECIFIER);
     }
 
     private static Method findStringList() {

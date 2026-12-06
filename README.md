@@ -5,7 +5,7 @@ Minecraft 1.12.2 Forge 客户端模组：自动跟随 Windows / macOS 的系统�
 ```text
 选项 → 音乐和声音 → 输出设备
 点击循环：跟随系统默认 → 设备 A → 设备 B → … → 跟随系统默认
-选择后立即重载声音，自动保存到 config/audiofix.cfg
+选择后立即重载声音，自动保存到 config/audiofix/audio.cfg
 指定设备断开 → 暂用系统默认；重新连接 → 恢复指定设备
 ```
 
@@ -31,6 +31,7 @@ OpenAL 重新打开所选输出
 - 使用游戏提供的 JNA 和 LWJGL。macOS Apple Silicon 需要启动器本身提供兼容架构的 Java、JNA 与 LWJGL 原生库。
 - 若使用系统的单应用输出覆盖或自定义 OpenAL 固定输出，请将其恢复为跟随默认输出。
 - 暂不支持 Linux 和安卓；这些平台上自动检测不会启动。
+- 兼容 Music Triggers，背景音乐会同步切换输出并保留曲目进度，切换时可能短暂断音。
 
 ## 构建
 

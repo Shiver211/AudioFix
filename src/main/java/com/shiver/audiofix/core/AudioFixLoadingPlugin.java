@@ -10,8 +10,11 @@ import java.util.Map;
 public final class AudioFixLoadingPlugin implements IFMLLoadingPlugin {
     @Override
     public String[] getASMTransformerClass() {
-        return new String[]{"com.shiver.audiofix.core.AudioDeviceTransformer",
-                "com.shiver.audiofix.core.CleanroomAudioTransformer"};
+        return new String[]{
+                "com.shiver.audiofix.core.AudioDeviceTransformer",
+                "com.shiver.audiofix.core.CleanroomAudioTransformer",
+                "com.shiver.audiofix.core.MusicTriggersTransformer"
+        };
     }
 
     @Override

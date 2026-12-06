@@ -35,6 +35,8 @@ public final class CleanroomSmokeTest {
                     .getDeclaredMethod("addClassLoaderInclusion", String.class);
             inclusion.setAccessible(true);
             inclusion.invoke(loader, "com.shiver.audiofix.");
+            inclusion.invoke(loader, "mods.thecomputerizer.musictriggers.");
+            inclusion.invoke(loader, "mods.thecomputerizer.shadow.");
             Object holder = loader.getClass().getMethod("getTransformerHolder").invoke(null);
             Method initialize = Class.forName("top.outlands.foundation.TransformerDelegate", true, loader)
                     .getDeclaredMethod("fillTransformerHolder", holder.getClass());
@@ -44,6 +46,7 @@ public final class CleanroomSmokeTest {
             loader.registerTransformer("net.minecraftforge.fml.common.asm.transformers.LWJGLTransformer");
             loader.registerTransformer("com.shiver.audiofix.core.AudioDeviceTransformer");
             loader.registerTransformer("com.shiver.audiofix.core.CleanroomAudioTransformer");
+            loader.registerTransformer("com.shiver.audiofix.core.MusicTriggersTransformer");
             Class.forName(CleanroomSmokeTest.class.getName() + "$Checks", true, loader)
                     .getMethod("run", File.class).invoke(null, temporary.toFile());
         }
@@ -102,6 +105,10 @@ public final class CleanroomSmokeTest {
                         "不应修改 Cleanroom 原生库路径");
                 require(java.util.Arrays.equals(oldContent, Files.readAllBytes(oldConfig)), "不应修改旧配置");
                 System.out.println("Cleanroom 的配置、设备选择、保存、默认输出和缺失设备回退均通过");
+                if (Checks.class.getClassLoader().getResource(
+                        "mods/thecomputerizer/musictriggers/api/client/audio/AudioOutput.class") != null) {
+                    MusicTriggersSmokeTest.run(devices);
+                }
             } finally {
                 AL.destroy();
             }

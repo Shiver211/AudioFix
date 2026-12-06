@@ -9,7 +9,6 @@ Copyright (C) OpenAL Soft contributors.
 
 内置 DLL 是官方发行包中的 bin/Win64/soft_oal.dll，
 仅改名为 OpenAL64.dll，未修改内容。
-对应上游源码存放在 audiofix-1.1.2-sources.jar 的 third-party/ 目录。
 
 用户可在游戏关闭时替换 config/audiofix/natives/openal-soft-1.25.2/win64/
 目录内的 DLL；模组保留已有文件，支持加载用户修改的兼容版本。
