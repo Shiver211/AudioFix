@@ -15,6 +15,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -37,94 +38,63 @@ final class MusicTriggersSmokeTest {
             require(transformer.transform("other.Class", "other.Class", original) == original,
                     "不应修改其他类");
         }
-        Class<?> outputClass = Class.forName(OUTPUT, true, loader);
-        Class<?> formatClass = Class.forName(LAVA + "format.AudioDataFormat", true, loader);
-        Object format = Class.forName(LAVA + "format.StandardAudioDataFormats", true, loader)
-                .getField("DISCORD_PCM_S16_BE").get(null);
-        Class<?> playerClass = Class.forName(LAVA + "player.AudioPlayer", true, loader);
-        Constructor<?> frame = Class.forName(LAVA + "track.playback.ImmutableAudioFrame", true, loader)
-                .getConstructor(long.class, byte[].class, int.class, formatClass, String[].class);
-        byte[] silence = (byte[]) formatClass.getMethod("silenceBytes").invoke(format);
-
-        // 只运行输出循环，跳过需要整包频道配置的构造器；不启动这个未初始化的 Thread 对象。
-        Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
-        Field unsafeField = unsafeClass.getDeclaredField("theUnsafe");
-        unsafeField.setAccessible(true);
-        Object output = unsafeClass.getMethod("allocateInstance", Class.class)
-                .invoke(unsafeField.get(null), outputClass);
-        Field running = outputClass.getDeclaredField("runAudioLoop");
-        running.setAccessible(true);
-        running.setBoolean(output, true);
-        AtomicBoolean paused = new AtomicBoolean();
-        AtomicBoolean pausedObserved = new AtomicBoolean();
-        AtomicBoolean finish = new AtomicBoolean();
-        AtomicLong frames = new AtomicLong();
-        AtomicLong stops = new AtomicLong();
-        Object player = Proxy.newProxyInstance(loader, new Class<?>[]{playerClass}, (proxy, method, args) -> {
-            switch (method.getName()) {
-                case "isPaused":
-                    boolean value = paused.get();
-                    if (value) pausedObserved.set(true);
-                    return value;
-                case "provide":
-                    if (finish.get()) running.setBoolean(output, false);
-                    return frame.newInstance(frames.incrementAndGet() * 20, silence, 100, format, new String[0]);
-                case "stopTrack": stops.incrementAndGet(); return null;
-                default: throw new AssertionError("不应重置或操作播放器：" + method.getName());
-            }
-        });
-        Method loop = outputClass.getDeclaredMethod("loopRunner", playerClass, formatClass, long.class);
-        loop.setAccessible(true);
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-        Thread thread = new Thread(() -> {
-            try {
-                loop.invoke(output, player, format, 20L);
-            } catch (Throwable e) {
-                failure.set(e);
-            }
-        }, "AudioFix Music Triggers smoke test");
-        thread.setDaemon(true);
+        List<Playback> channels = new ArrayList<>();
+        for (String name : new String[]{"main", "jukebox", "preview"}) {
+            channels.add(new Playback(name, loader));
+        }
         try {
             String initial = select(devices.get(0));
-            thread.start();
-            await(() -> hasOnlyOutput(initial), failure);
-            for (String device : devices) {
-                long before = frames.get();
-                String actual = select(device);
-                await(() -> hasOnlyOutput(actual) && frames.get() > before + 8, failure);
-                require(stops.get() == 0, "切换不应停止原曲目");
-                System.out.println("Music Triggers 实际输出验证通过：" + actual + "；连续帧数：" + frames.get());
+            channels.forEach(channel -> channel.thread.start());
+            await(() -> hasOnlyOutput(initial, channels.size()), channels);
+            for (int round = 0; round < 3; round++) {
+                for (String device : devices) {
+                    long[] before = frameCounts(channels);
+                    String actual = select(device);
+                    await(() -> hasOnlyOutput(actual, channels.size()) && progressed(channels, before), channels);
+                    require(channels.stream().allMatch(channel -> channel.stops.get() == 0),
+                            "切换不应停止原曲目");
+                    System.out.println("Music Triggers 三频道实际输出验证通过：" + actual
+                            + "；连续帧数：" + java.util.Arrays.toString(frameCounts(channels)));
+                }
             }
             for (int i = 0; i < 3; i++) {
-                pausedObserved.set(false);
-                paused.set(true);
-                await(pausedObserved::get, failure);
-                long beforePause = frames.get();
+                channels.forEach(channel -> {
+                    channel.pausedObserved.set(false);
+                    channel.paused.set(true);
+                });
+                await(() -> channels.stream().allMatch(channel -> channel.pausedObserved.get()), channels);
+                long[] beforePause = frameCounts(channels);
                 String pausedOutput = select(devices.get(i % devices.size()));
-                await(() -> hasOnlyOutput(pausedOutput), failure);
-                require(frames.get() == beforePause, "暂停时切换不应推进音乐进度");
-                paused.set(false);
-                await(() -> frames.get() > beforePause + 8, failure);
+                await(() -> hasOnlyOutput(pausedOutput, channels.size()), channels);
+                require(java.util.Arrays.equals(beforePause, frameCounts(channels)),
+                        "暂停时切换不应推进音乐进度");
+                channels.forEach(channel -> channel.paused.set(false));
+                await(() -> progressed(channels, beforePause), channels);
             }
             for (String device : new String[]{"", "AudioFix-test-disconnected-device"}) {
-                long before = frames.get();
+                long[] before = frameCounts(channels);
                 String actual = select(device);
-                await(() -> hasOnlyOutput(actual) && frames.get() > before + 8, failure);
-                require(stops.get() == 0, "回默认或缺失设备回退不应停止曲目");
+                await(() -> hasOnlyOutput(actual, channels.size()) && progressed(channels, before), channels);
+                require(channels.stream().allMatch(channel -> channel.stops.get() == 0),
+                        "回默认或缺失设备回退不应停止曲目");
             }
-            System.out.println("Music Triggers 原始播放循环：双设备切换、暂停切换、默认与缺失设备回退、连续帧均通过");
+            System.out.println("Music Triggers 三频道原始播放循环：反复切换、暂停切换、默认与缺失设备回退、连续帧均通过");
         } finally {
-            paused.set(false);
-            finish.set(true);
-            thread.join(3000);
+            channels.forEach(channel -> {
+                channel.paused.set(false);
+                channel.finish.set(true);
+            });
+            for (Playback channel : channels) channel.thread.join(3000);
             for (Mixer.Info info : AudioSystem.getMixerInfo()) {
                 for (Line line : AudioSystem.getMixer(info).getSourceLines()) {
                     line.close();
                 }
             }
         }
-        require(!thread.isAlive(), "测试输出线程未退出");
-        require(failure.get() == null, "测试输出线程失败：" + failure.get());
+        for (Playback channel : channels) {
+            require(!channel.thread.isAlive(), "测试输出线程未退出：" + channel.thread.getName());
+            require(channel.failure.get() == null, "测试输出线程失败：" + channel.failure.get());
+        }
     }
 
     private static String select(String device) throws Exception {
@@ -134,7 +104,7 @@ final class MusicTriggersSmokeTest {
         return ALC10.alcGetString(AL.getDevice(), ALC11.ALC_ALL_DEVICES_SPECIFIER);
     }
 
-    private static boolean hasOnlyOutput(String openAlName) {
+    private static boolean hasOnlyOutput(String openAlName, int expectedCount) {
         String name = openAlName.replace("OpenAL Soft on ", "");
         int count = 0;
         for (Mixer.Info info : AudioSystem.getMixerInfo()) {
@@ -145,13 +115,26 @@ final class MusicTriggersSmokeTest {
                 }
             }
         }
-        return count == 1;
+        return count == expectedCount;
     }
 
-    private static void await(BooleanSupplier condition, AtomicReference<Throwable> failure) throws Exception {
+    private static long[] frameCounts(List<Playback> channels) {
+        return channels.stream().mapToLong(channel -> channel.frames.get()).toArray();
+    }
+
+    private static boolean progressed(List<Playback> channels, long[] before) {
+        for (int i = 0; i < channels.size(); i++) {
+            if (channels.get(i).frames.get() <= before[i] + 8) return false;
+        }
+        return true;
+    }
+
+    private static void await(BooleanSupplier condition, List<Playback> channels) throws Exception {
         long deadline = System.nanoTime() + 5_000_000_000L;
         while (!condition.getAsBoolean()) {
-            if (failure.get() != null) throw new AssertionError("音乐线程失败", failure.get());
+            for (Playback channel : channels) {
+                if (channel.failure.get() != null) throw new AssertionError("音乐线程失败", channel.failure.get());
+            }
             if (System.nanoTime() >= deadline) {
                 Thread.getAllStackTraces().forEach((thread, stack) -> {
                     if (thread.getName().contains("Music Triggers smoke")) {
@@ -161,6 +144,60 @@ final class MusicTriggersSmokeTest {
                 throw new AssertionError("等待实际音乐输出切换超时");
             }
             Thread.sleep(10);
+        }
+    }
+
+    private static final class Playback {
+        final AtomicBoolean paused = new AtomicBoolean();
+        final AtomicBoolean pausedObserved = new AtomicBoolean();
+        final AtomicBoolean finish = new AtomicBoolean();
+        final AtomicLong frames = new AtomicLong();
+        final AtomicLong stops = new AtomicLong();
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final Thread thread;
+
+        Playback(String name, ClassLoader loader) throws Exception {
+            Class<?> outputClass = Class.forName(OUTPUT, true, loader);
+            Class<?> formatClass = Class.forName(LAVA + "format.AudioDataFormat", true, loader);
+            Object format = Class.forName(LAVA + "format.StandardAudioDataFormats", true, loader)
+                    .getField("DISCORD_PCM_S16_BE").get(null);
+            Class<?> playerClass = Class.forName(LAVA + "player.AudioPlayer", true, loader);
+            Constructor<?> frame = Class.forName(LAVA + "track.playback.ImmutableAudioFrame", true, loader)
+                    .getConstructor(long.class, byte[].class, int.class, formatClass, String[].class);
+            byte[] silence = (byte[]) formatClass.getMethod("silenceBytes").invoke(format);
+
+            // 只运行输出循环，跳过整包频道配置；不启动这个未初始化的 Thread 对象。
+            Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+            Field unsafeField = unsafeClass.getDeclaredField("theUnsafe");
+            unsafeField.setAccessible(true);
+            Object output = unsafeClass.getMethod("allocateInstance", Class.class)
+                    .invoke(unsafeField.get(null), outputClass);
+            Field running = outputClass.getDeclaredField("runAudioLoop");
+            running.setAccessible(true);
+            running.setBoolean(output, true);
+            Object player = Proxy.newProxyInstance(loader, new Class<?>[]{playerClass}, (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "isPaused":
+                        boolean value = paused.get();
+                        if (value) pausedObserved.set(true);
+                        return value;
+                    case "provide":
+                        if (finish.get()) running.setBoolean(output, false);
+                        return frame.newInstance(frames.incrementAndGet() * 20, silence, 100, format, new String[0]);
+                    case "stopTrack": stops.incrementAndGet(); return null;
+                    default: throw new AssertionError("不应重置或操作播放器：" + method.getName());
+                }
+            });
+            Method loop = outputClass.getDeclaredMethod("loopRunner", playerClass, formatClass, long.class);
+            loop.setAccessible(true);
+            thread = new Thread(() -> {
+                try {
+                    loop.invoke(output, player, format, 20L);
+                } catch (Throwable e) {
+                    failure.set(e);
+                }
+            }, "AudioFix Music Triggers smoke [" + name + "]");
+            thread.setDaemon(true);
         }
     }
 

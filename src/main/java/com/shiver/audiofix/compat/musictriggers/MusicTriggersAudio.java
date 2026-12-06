@@ -19,6 +19,7 @@ public final class MusicTriggersAudio {
         String name = device == null ? "" : device;
         if (!output.device.equals(name)) {
             output = new Output(name);
+            SwitchingAudioLine.outputChanged();
         }
     }
 

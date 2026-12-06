@@ -9,13 +9,27 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 
 final class SwitchingAudioLine implements InvocationHandler {
+    private static final Set<SwitchingAudioLine> LINES = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final ExecutorService SWITCHER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "AudioFix Music Triggers device switch");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     private final Line.Info info;
     private final Supplier<MusicTriggersAudio.Output> output;
     private final Factory factory;
-    private MusicTriggersAudio.Output applied;
+    private MusicTriggersAudio.Output attempted;
     private Choice current;
     private Method openMethod;
     private Object[] openArguments;
@@ -27,8 +41,8 @@ final class SwitchingAudioLine implements InvocationHandler {
         this.info = info;
         this.output = output;
         this.factory = factory;
-        applied = output.get();
-        current = factory.getLine(info, applied.device);
+        attempted = output.get();
+        current = factory.getLine(info, attempted.device);
     }
 
     static SourceDataLine create(Line.Info info, Supplier<MusicTriggersAudio.Output> output, Factory factory)
@@ -37,27 +51,44 @@ final class SwitchingAudioLine implements InvocationHandler {
                 new Class<?>[]{SourceDataLine.class}, new SwitchingAudioLine(info, output, factory));
     }
 
+    static void outputChanged() {
+        List<SwitchingAudioLine> lines;
+        synchronized (LINES) {
+            if (LINES.isEmpty()) return;
+            lines = new ArrayList<>(LINES);
+        }
+        SWITCHER.execute(() -> lines.forEach(SwitchingAudioLine::refresh));
+    }
+
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         String name = method.getName();
-        if ("write".equals(name) || "drain".equals(name)) {
-            refresh();
+        if ("write".equals(name)) {
+            return write((byte[]) args[0], (int) args[1], (int) args[2]);
         }
-        // 新设备没有缓冲可等待，避免暂停期间在空输出流的 drain 中阻塞。
-        if ("drain".equals(name) && !written) {
+        if ("drain".equals(name)) {
+            drain();
             return null;
         }
+        synchronized (this) {
+            return invokeLine(method, args);
+        }
+    }
+
+    private Object invokeLine(Method method, Object[] args) throws Throwable {
         try {
             Object result = method.invoke(current.line, args);
-            switch (name) {
+            switch (method.getName()) {
                 case "open":
                     openMethod = method;
                     openArguments = args == null ? null : args.clone();
+                    synchronized (LINES) { LINES.add(this); }
                     break;
                 case "close":
                     openMethod = null;
                     started = false;
                     written = false;
+                    synchronized (LINES) { LINES.remove(this); }
                     break;
                 case "start":
                     started = true;
@@ -65,10 +96,6 @@ final class SwitchingAudioLine implements InvocationHandler {
                 case "stop":
                     started = false;
                     break;
-                case "write":
-                    written |= (int) result > 0;
-                    break;
-                case "drain":
                 case "flush":
                     written = false;
                     break;
@@ -79,12 +106,45 @@ final class SwitchingAudioLine implements InvocationHandler {
         }
     }
 
-    private void refresh() {
+    private int write(byte[] bytes, int offset, int length) {
+        int total = 0;
+        do {
+            Choice target;
+            synchronized (this) {
+                refresh();
+                target = current;
+            }
+            int count = target.line.write(bytes, offset + total, length - total);
+            total += count;
+            synchronized (this) {
+                if (target == current) {
+                    written |= count > 0;
+                    return total;
+                }
+            }
+        } while (total < length);
+        return total;
+    }
+
+    private void drain() {
+        Choice target;
+        synchronized (this) {
+            refresh();
+            if (!written) return;
+            target = current;
+        }
+        target.line.drain();
+        synchronized (this) {
+            if (target == current) written = false;
+        }
+    }
+
+    private synchronized void refresh() {
         MusicTriggersAudio.Output requested = output.get();
-        if (requested == applied || openMethod == null) {
+        if (requested == attempted || openMethod == null) {
             return;
         }
-        applied = requested;
+        attempted = requested;
         Choice replacement = null;
         try {
             replacement = factory.getLine(info, requested.device);
@@ -99,7 +159,6 @@ final class SwitchingAudioLine implements InvocationHandler {
             AudioFix.LOGGER.warn("Music Triggers 输出切换失败，保留原输出：{}", requested.device, e);
             return;
         }
-        // 在音乐线程内更换输出，保留原解码器和曲目进度；舍弃旧设备的少量缓冲。
         current.line.stop();
         current.line.flush();
         current.line.close();

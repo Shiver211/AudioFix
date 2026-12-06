@@ -10,6 +10,9 @@ import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -103,14 +106,141 @@ class SwitchingAudioLineTest {
         line.close();
     }
 
+    @Test
+    void switchesDuringBlockedWriteAndTransfersOnlyUnwrittenBytes() throws Exception {
+        AtomicReference<MusicTriggersAudio.Output> output = new AtomicReference<>(new MusicTriggersAudio.Output("A"));
+        FakeLine old = new FakeLine(false);
+        old.blockWrite = true;
+        old.writeLimit = 4;
+        FakeLine replacement = new FakeLine(false);
+        SourceDataLine line = SwitchingAudioLine.create(INFO, output::get, (info, device) ->
+                new SwitchingAudioLine.Choice("A".equals(device) ? old.line : replacement.line, device));
+        line.open(FORMAT, 19200);
+        line.start();
+        try {
+            byte[] pcm = {0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, 0};
+            CompletableFuture<Integer> write = CompletableFuture.supplyAsync(() -> line.write(pcm, 4, 12));
+            assertTrue(old.blocked.await(2, TimeUnit.SECONDS));
+            output.set(new MusicTriggersAudio.Output("B"));
+            SwitchingAudioLine.outputChanged();
+            assertEquals(12, write.get(2, TimeUnit.SECONDS).intValue());
+            assertArrayEquals(new byte[]{1, 2, 3, 4}, old.bytes.toByteArray());
+            assertArrayEquals(new byte[]{5, 6, 7, 8, 9, 10, 11, 12}, replacement.bytes.toByteArray());
+            assertFalse(old.open);
+            assertTrue(replacement.running);
+            line.drain();
+            assertTrue(replacement.drained, "补写的数据属于新输出，暂停时应等待它播放完毕");
+        } finally {
+            line.close();
+        }
+    }
+
+    @Test
+    void switchesDuringBlockedDrainWithoutWritingOrDrainingEmptyReplacement() throws Exception {
+        AtomicReference<MusicTriggersAudio.Output> output = new AtomicReference<>(new MusicTriggersAudio.Output("A"));
+        FakeLine old = new FakeLine(false);
+        old.blockDrain = true;
+        FakeLine replacement = new FakeLine(false);
+        SourceDataLine line = SwitchingAudioLine.create(INFO, output::get, (info, device) ->
+                new SwitchingAudioLine.Choice("A".equals(device) ? old.line : replacement.line, device));
+        line.open(FORMAT);
+        line.start();
+        try {
+            line.write(new byte[4], 0, 4);
+            CompletableFuture<Void> drain = CompletableFuture.runAsync(line::drain);
+            assertTrue(old.blocked.await(2, TimeUnit.SECONDS));
+            output.set(new MusicTriggersAudio.Output("B"));
+            SwitchingAudioLine.outputChanged();
+            drain.get(2, TimeUnit.SECONDS);
+            line.drain();
+            assertFalse(old.open);
+            assertTrue(replacement.running);
+            assertFalse(replacement.drained);
+            assertEquals(0, replacement.bytes.size());
+            assertEquals(4, line.write(new byte[4], 0, 4));
+        } finally {
+            line.close();
+        }
+    }
+
+    @Test
+    void failedBackgroundSwitchKeepsBlockedLineUntilNextDeviceChange() throws Exception {
+        AtomicReference<MusicTriggersAudio.Output> output = new AtomicReference<>(new MusicTriggersAudio.Output("A"));
+        FakeLine old = new FakeLine(false);
+        old.blockWrite = true;
+        old.writeLimit = 0;
+        FakeLine unavailable = new FakeLine(true);
+        FakeLine replacement = new FakeLine(false);
+        List<String> attempts = new ArrayList<>();
+        SourceDataLine line = SwitchingAudioLine.create(INFO, output::get, (info, device) -> {
+            attempts.add(device);
+            FakeLine target = "A".equals(device) ? old : "B".equals(device) ? unavailable : replacement;
+            return new SwitchingAudioLine.Choice(target.line, device);
+        });
+        line.open(FORMAT);
+        line.start();
+        try {
+            byte[] pcm = {1, 2, 3, 4};
+            CompletableFuture<Integer> write = CompletableFuture.supplyAsync(() -> line.write(pcm, 0, 4));
+            assertTrue(old.blocked.await(2, TimeUnit.SECONDS));
+            output.set(new MusicTriggersAudio.Output("B"));
+            SwitchingAudioLine.outputChanged();
+            assertTrue(unavailable.closed.await(2, TimeUnit.SECONDS));
+            assertTrue(old.open);
+            assertFalse(write.isDone());
+            SwitchingAudioLine.outputChanged();
+            output.set(new MusicTriggersAudio.Output("C"));
+            SwitchingAudioLine.outputChanged();
+            assertEquals(4, write.get(2, TimeUnit.SECONDS).intValue());
+            assertEquals(java.util.Arrays.asList("A", "B", "C"), attempts);
+            assertArrayEquals(pcm, replacement.bytes.toByteArray());
+        } finally {
+            line.close();
+        }
+    }
+
+    @Test
+    void closesBlockedOutputWithoutReopeningItOnLaterChange() throws Exception {
+        AtomicReference<MusicTriggersAudio.Output> output = new AtomicReference<>(new MusicTriggersAudio.Output("A"));
+        FakeLine old = new FakeLine(false);
+        old.blockWrite = true;
+        old.writeLimit = 0;
+        List<String> attempts = new ArrayList<>();
+        SourceDataLine line = SwitchingAudioLine.create(INFO, output::get, (info, device) -> {
+            attempts.add(device);
+            return new SwitchingAudioLine.Choice(old.line, device);
+        });
+        line.open(FORMAT);
+        line.start();
+        try {
+            CompletableFuture<Integer> write = CompletableFuture.supplyAsync(() -> line.write(new byte[4], 0, 4));
+            assertTrue(old.blocked.await(2, TimeUnit.SECONDS));
+            line.close();
+            assertEquals(0, write.get(2, TimeUnit.SECONDS).intValue());
+            output.set(new MusicTriggersAudio.Output("B"));
+            line.drain();
+            SwitchingAudioLine.outputChanged();
+            assertEquals(java.util.Collections.singletonList("A"), attempts);
+            assertFalse(old.open);
+        } finally {
+            line.close();
+        }
+    }
+
     private static final class FakeLine {
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         final SourceDataLine line;
-        boolean open;
-        boolean running;
+        final CountDownLatch blocked = new CountDownLatch(1);
+        final CountDownLatch released = new CountDownLatch(1);
+        final CountDownLatch closed = new CountDownLatch(1);
+        volatile boolean open;
+        volatile boolean running;
         boolean started;
         boolean flushed;
         boolean drained;
+        boolean blockWrite;
+        boolean blockDrain;
+        int writeLimit = Integer.MAX_VALUE;
         AudioFormat format;
         int bufferSize;
 
@@ -125,18 +255,34 @@ class SwitchingAudioLineTest {
                                 open = true;
                                 return null;
                             case "start": running = true; started = true; return null;
-                            case "stop": running = false; return null;
-                            case "flush": flushed = true; return null;
-                            case "drain": drained = true; running = false; return null;
-                            case "close": open = false; running = false; return null;
+                            case "stop": running = false; released.countDown(); return null;
+                            case "flush": flushed = true; released.countDown(); return null;
+                            case "drain":
+                                drained = true;
+                                if (blockDrain) awaitRelease();
+                                return null;
+                            case "close":
+                                open = false;
+                                running = false;
+                                released.countDown();
+                                closed.countDown();
+                                return null;
                             case "isRunning": return running;
                             case "write":
+                                if (!open) return 0;
                                 assertTrue(open && running);
-                                bytes.write((byte[]) args[0], (int) args[1], (int) args[2]);
-                                return args[2];
+                                int count = Math.min((int) args[2], writeLimit);
+                                bytes.write((byte[]) args[0], (int) args[1], count);
+                                if (blockWrite) awaitRelease();
+                                return count;
                             default: throw new AssertionError(method.getName());
                         }
                     });
+        }
+
+        private void awaitRelease() throws InterruptedException {
+            blocked.countDown();
+            assertTrue(released.await(3, TimeUnit.SECONDS), "旧输出未被切换或关闭解除阻塞");
         }
     }
 }
