@@ -3,6 +3,7 @@ package com.shiver.audiofix;
 import com.shiver.audiofix.audio.AudioOutput;
 import com.shiver.audiofix.client.ClientAudioWatcher;
 import com.shiver.audiofix.client.SoundOptionsButton;
+import com.shiver.audiofix.core.AudioFixLoadingPlugin;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
@@ -16,6 +17,9 @@ public final class AudioFix {
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
+        if (AudioFixLoadingPlugin.isUnsupportedPlatform()) {
+            return;
+        }
         try {
             AudioOutput.initialize(event.getModConfigurationDirectory());
             ClientAudioWatcher watcher = new ClientAudioWatcher();
