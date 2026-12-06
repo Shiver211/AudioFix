@@ -3,7 +3,6 @@ package com.shiver.audiofix.client;
 import com.shiver.audiofix.AudioFix;
 import com.shiver.audiofix.audio.AudioOutput;
 import com.shiver.audiofix.device.DefaultAudioDevice;
-import com.shiver.audiofix.device.MacAudioDevice;
 import com.shiver.audiofix.device.WindowsAudioDevice;
 import net.minecraft.client.audio.SoundManager;
 import net.minecraftforge.client.event.sound.SoundLoadEvent;
@@ -37,15 +36,11 @@ public final class ClientAudioWatcher {
     private void watchDevices() {
         try {
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-            DefaultAudioDevice device;
-            if (os.startsWith("windows")) {
-                device = new WindowsAudioDevice();
-            } else if (os.startsWith("mac") || os.startsWith("darwin")) {
-                device = new MacAudioDevice();
-            } else {
+            if (!os.startsWith("windows")) {
                 AudioFix.LOGGER.info("AudioFix 暂不支持此系统：{}", os);
                 return;
             }
+            DefaultAudioDevice device = new WindowsAudioDevice();
             AudioFix.LOGGER.info("开始跟随系统默认音频输出：{}", os);
             boolean warned = false;
             while (!Thread.currentThread().isInterrupted()) {

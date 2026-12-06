@@ -24,7 +24,7 @@ public final class AudioOutput {
 
     private static boolean supportedPlatform() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        return os.startsWith("windows") || os.startsWith("mac") || os.startsWith("darwin");
+        return os.startsWith("windows");
     }
 
     public static void initialize(File configDirectory) {
