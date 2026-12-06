@@ -1,7 +1,5 @@
 package com.shiver.audiofix.compat.musictriggers;
 
-import com.shiver.audiofix.AudioFix;
-
 import javax.sound.sampled.Line;
 import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
@@ -14,13 +12,17 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 final class SwitchingAudioLine implements InvocationHandler {
     private static final Set<SwitchingAudioLine> LINES = Collections.newSetFromMap(new WeakHashMap<>());
-    private static final ExecutorService SWITCHER = Executors.newSingleThreadExecutor(task -> {
+    private static final int MAX_ATTEMPTS = 3;
+    private static final long RETRY_DELAY_MILLIS = 500;
+    private static final ScheduledExecutorService SWITCHER = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "AudioFix Music Triggers device switch");
         thread.setDaemon(true);
         return thread;
@@ -29,26 +31,36 @@ final class SwitchingAudioLine implements InvocationHandler {
     private final Line.Info info;
     private final Supplier<MusicTriggersAudio.Output> output;
     private final Factory factory;
+    private final ScheduledExecutorService scheduler;
     private MusicTriggersAudio.Output attempted;
     private Choice current;
     private Method openMethod;
     private Object[] openArguments;
     private boolean started;
     private boolean written;
+    private int attempts;
+    private ScheduledFuture<?> pendingRetry;
 
-    private SwitchingAudioLine(Line.Info info, Supplier<MusicTriggersAudio.Output> output, Factory factory)
+    private SwitchingAudioLine(Line.Info info, Supplier<MusicTriggersAudio.Output> output, Factory factory,
+                               ScheduledExecutorService scheduler)
             throws LineUnavailableException {
         this.info = info;
         this.output = output;
         this.factory = factory;
+        this.scheduler = scheduler;
         attempted = output.get();
         current = factory.getLine(info, attempted.device);
     }
 
     static SourceDataLine create(Line.Info info, Supplier<MusicTriggersAudio.Output> output, Factory factory)
             throws LineUnavailableException {
+        return create(info, output, factory, SWITCHER);
+    }
+
+    static SourceDataLine create(Line.Info info, Supplier<MusicTriggersAudio.Output> output, Factory factory,
+                                 ScheduledExecutorService scheduler) throws LineUnavailableException {
         return (SourceDataLine) Proxy.newProxyInstance(SourceDataLine.class.getClassLoader(),
-                new Class<?>[]{SourceDataLine.class}, new SwitchingAudioLine(info, output, factory));
+                new Class<?>[]{SourceDataLine.class}, new SwitchingAudioLine(info, output, factory, scheduler));
     }
 
     static void outputChanged() {
@@ -85,6 +97,7 @@ final class SwitchingAudioLine implements InvocationHandler {
                     synchronized (LINES) { LINES.add(this); }
                     break;
                 case "close":
+                    cancelRetry();
                     openMethod = null;
                     started = false;
                     written = false;
@@ -144,7 +157,14 @@ final class SwitchingAudioLine implements InvocationHandler {
         if (requested == attempted || openMethod == null) {
             return;
         }
+        cancelRetry();
         attempted = requested;
+        attempts = 0;
+        switchTo(requested);
+    }
+
+    private void switchTo(MusicTriggersAudio.Output requested) {
+        attempts++;
         Choice replacement = null;
         try {
             replacement = factory.getLine(info, requested.device);
@@ -156,7 +176,9 @@ final class SwitchingAudioLine implements InvocationHandler {
             if (replacement != null) {
                 replacement.line.close();
             }
-            AudioFix.LOGGER.warn("Music Triggers 输出切换失败，保留原输出：{}", requested.device, e);
+            if (attempts < MAX_ATTEMPTS) {
+                pendingRetry = scheduler.schedule(() -> retry(requested), RETRY_DELAY_MILLIS, TimeUnit.MILLISECONDS);
+            }
             return;
         }
         current.line.stop();
@@ -164,6 +186,23 @@ final class SwitchingAudioLine implements InvocationHandler {
         current.line.close();
         current = replacement;
         written = false;
+    }
+
+    private synchronized void retry(MusicTriggersAudio.Output requested) {
+        if (openMethod == null || requested != attempted) return;
+        pendingRetry = null;
+        if (requested != output.get()) {
+            refresh();
+            return;
+        }
+        switchTo(requested);
+    }
+
+    private void cancelRetry() {
+        if (pendingRetry != null) {
+            pendingRetry.cancel(false);
+            pendingRetry = null;
+        }
     }
 
     interface Factory {

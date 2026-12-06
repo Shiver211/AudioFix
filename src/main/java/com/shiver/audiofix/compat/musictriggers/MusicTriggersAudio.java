@@ -1,7 +1,5 @@
 package com.shiver.audiofix.compat.musictriggers;
 
-import com.shiver.audiofix.AudioFix;
-
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Line;
 import javax.sound.sampled.LineUnavailableException;
@@ -38,9 +36,6 @@ public final class MusicTriggersAudio {
         if (selected != null) {
             return new SwitchingAudioLine.Choice(
                     (SourceDataLine) AudioSystem.getMixer(selected).getLine(info), selected.getName());
-        }
-        if (!device.isEmpty()) {
-            AudioFix.LOGGER.warn("Music Triggers 找不到对应的 Java Sound 设备，暂用系统默认：{}", device);
         }
         return new SwitchingAudioLine.Choice((SourceDataLine) AudioSystem.getLine(info), "系统默认");
     }
