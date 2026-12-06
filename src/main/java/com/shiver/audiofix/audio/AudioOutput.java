@@ -9,7 +9,6 @@ import org.lwjgl.openal.ALC10;
 import org.lwjgl.openal.ALC11;
 
 import java.io.File;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Locale;
 
@@ -27,9 +26,10 @@ public final class AudioOutput {
         return os.startsWith("windows") || os.startsWith("mac") || os.startsWith("darwin");
     }
 
-    public static void initialize(File file) {
-        BundledOpenAl.initialize(file.getAbsoluteFile().getParentFile());
-        config = new Configuration(file);
+    public static void initialize(File configDirectory) {
+        File directory = new File(configDirectory, "audiofix");
+        BundledOpenAl.initialize(directory);
+        config = new Configuration(new File(directory, "audio.cfg"));
         config.load();
         SELECTION.select(config.getString("outputDevice", Configuration.CATEGORY_GENERAL, "",
                 "OpenAL device name. Empty = follow the system default. / 留空表示跟随系统默认。"));
@@ -91,9 +91,8 @@ public final class AudioOutput {
                 SELECTION.updateDevices(Collections.emptyList());
                 return;
             }
-            String names = ALC10.alcGetString(null,
-                    all ? ALC11.ALC_ALL_DEVICES_SPECIFIER : ALC10.ALC_DEVICE_SPECIFIER);
-            SELECTION.updateDevices(names == null ? Collections.emptyList() : Arrays.asList(names.split("\u0000")));
+            SELECTION.updateDevices(DeviceEnumeration.read(
+                    all ? ALC11.ALC_ALL_DEVICES_SPECIFIER : ALC10.ALC_DEVICE_SPECIFIER));
             if (SELECTION.migratePreferred()) {
                 saveSelection();
             }

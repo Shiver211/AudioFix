@@ -20,6 +20,10 @@ final class BundledOpenAl {
 
     static void initialize(File configDirectory) {
         directory = null;
+        if (DeviceEnumeration.usesLwjgl3()) {
+            AudioFix.LOGGER.info("检测到 LWJGL 3，使用运行环境提供的音频库");
+            return;
+        }
         if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
             return;
         }
@@ -29,7 +33,7 @@ final class BundledOpenAl {
             return;
         }
         String nativePath = "win64/OpenAL64.dll";
-        Path target = configDirectory.toPath().resolve("audiofix/natives/openal-soft-" + VERSION)
+        Path target = configDirectory.toPath().resolve("natives/openal-soft-" + VERSION)
                 .resolve(nativePath).toAbsolutePath();
         try {
             Files.createDirectories(target.getParent());

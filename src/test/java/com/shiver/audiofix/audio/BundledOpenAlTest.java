@@ -29,13 +29,16 @@ class BundledOpenAlTest {
         Path temporary = Files.createTempDirectory(
                 Files.createDirectories(Paths.get("build/openal-smoke")), "run-");
         String previousPath = System.getProperty("org.lwjgl.librarypath");
-        File config = temporary.resolve("audiofix.cfg").toFile();
+        File configDirectory = temporary.resolve("config").toFile();
+        File config = new File(configDirectory, "audiofix/audio.cfg");
         Field minecraftHome = FMLInjectionData.class.getDeclaredField("minecraftHome");
         minecraftHome.setAccessible(true);
         Object previousHome = minecraftHome.get(null);
         minecraftHome.set(null, temporary.toFile());
         try {
-            AudioOutput.initialize(config);
+            AudioOutput.initialize(configDirectory);
+            assertTrue(config.isFile());
+            assertFalse(new File(configDirectory, "audiofix.cfg").exists());
             AudioOutput.createContext();
             assertTrue(AL10.alGetString(AL10.AL_VERSION).contains(BundledOpenAl.VERSION));
             AudioOutput.refreshDevices();
@@ -62,13 +65,13 @@ class BundledOpenAlTest {
             oldConfig.get(Configuration.CATEGORY_GENERAL, "outputDevice", "")
                     .set(current.substring("OpenAL Soft on ".length()));
             oldConfig.save();
-            AudioOutput.initialize(config);
+            AudioOutput.initialize(configDirectory);
             AudioOutput.createContext();
             AudioOutput.refreshDevices();
             assertEquals(current, AudioOutput.SELECTION.preferred());
             assertNotNull(AL.getDevice());
             AL.destroy();
-            AudioOutput.initialize(config);
+            AudioOutput.initialize(configDirectory);
             assertEquals(current, AudioOutput.SELECTION.preferred(), "迁移后的名称应写入配置");
 
             AudioOutput.SELECTION.select("AudioFix-test-disconnected-device");

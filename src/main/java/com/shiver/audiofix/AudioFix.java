@@ -17,7 +17,7 @@ public final class AudioFix {
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         try {
-            AudioOutput.initialize(event.getSuggestedConfigurationFile());
+            AudioOutput.initialize(event.getModConfigurationDirectory());
             ClientAudioWatcher watcher = new ClientAudioWatcher();
             MinecraftForge.EVENT_BUS.register(watcher);
             MinecraftForge.EVENT_BUS.register(new SoundOptionsButton(watcher));

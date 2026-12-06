@@ -15,6 +15,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AudioDeviceTransformerTest {
     @Test
+    void cleanroomPatchLeavesOriginalLwjgl2Unchanged() throws Exception {
+        try (InputStream stream = getClass().getResourceAsStream("/org/lwjgl/openal/AL.class")) {
+            assertNotNull(stream);
+            byte[] original = IOUtils.toByteArray(stream);
+            assertSame(original, new CleanroomAudioTransformer().transform(
+                    "org.lwjgl.openal.AL", "org.lwjgl.openal.AL", original));
+        }
+    }
+
+    @Test
     void actualSoundLibraryUsesDeviceHookOnlyInsideInit() throws Exception {
         byte[] original;
         try (InputStream stream = getClass().getResourceAsStream(
