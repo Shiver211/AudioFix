@@ -1,0 +1,3 @@
+audiofix.output=Output Device: %s
+audiofix.output.default=System Default
+audiofix.output.unavailable=%s (disconnected; using default)

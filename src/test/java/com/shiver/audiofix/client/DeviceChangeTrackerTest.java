@@ -1,4 +1,4 @@
-package com.shiver.audiofix;
+package com.shiver.audiofix.client;
 
 import org.junit.jupiter.api.Test;
 
@@ -24,6 +24,27 @@ class DeviceChangeTrackerTest {
         assertEquals("headphones", tracker.pendingDevice());
         tracker.applied("headphones");
         tracker.observe("headphones");
+        assertNull(tracker.pendingDevice());
+    }
+
+    @Test
+    void fallbackAndReconnectEachTriggerOneStableReload() {
+        tracker.observe("device:headphones");
+        tracker.observe("device:headphones");
+        assertNull(tracker.pendingDevice());
+
+        tracker.observe("default:speaker-id");
+        assertNull(tracker.pendingDevice());
+        tracker.observe("default:speaker-id");
+        assertEquals("default:speaker-id", tracker.pendingDevice());
+        tracker.applied(tracker.pendingDevice());
+        assertNull(tracker.pendingDevice());
+
+        tracker.observe("device:headphones");
+        assertNull(tracker.pendingDevice());
+        tracker.observe("device:headphones");
+        assertEquals("device:headphones", tracker.pendingDevice());
+        tracker.applied(tracker.pendingDevice());
         assertNull(tracker.pendingDevice());
     }
 

@@ -1,0 +1,27 @@
+package com.shiver.audiofix.core;
+
+import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
+
+import java.util.Map;
+
+@IFMLLoadingPlugin.Name("AudioFix")
+@IFMLLoadingPlugin.MCVersion("1.12.2")
+@IFMLLoadingPlugin.TransformerExclusions("com.shiver.audiofix.core.")
+public final class AudioFixLoadingPlugin implements IFMLLoadingPlugin {
+    @Override
+    public String[] getASMTransformerClass() {
+        return new String[]{"com.shiver.audiofix.core.AudioDeviceTransformer"};
+    }
+
+    @Override
+    public String getModContainerClass() { return null; }
+
+    @Override
+    public String getSetupClass() { return null; }
+
+    @Override
+    public void injectData(Map<String, Object> data) { }
+
+    @Override
+    public String getAccessTransformerClass() { return null; }
+}

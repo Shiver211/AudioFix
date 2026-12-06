@@ -1,5 +1,7 @@
-package com.shiver.audiofix;
+package com.shiver.audiofix.client;
 
+import com.shiver.audiofix.AudioFix;
+import com.shiver.audiofix.audio.AudioOutput;
 import com.shiver.audiofix.device.DefaultAudioDevice;
 import com.shiver.audiofix.device.MacAudioDevice;
 import com.shiver.audiofix.device.WindowsAudioDevice;
@@ -22,9 +24,11 @@ public final class ClientAudioWatcher {
     private SoundManager manager;
     private long nextReload;
     private String reloadingDevice;
+    private boolean reloading;
+    private boolean reloadRequested;
     private boolean disabled;
 
-    void start() {
+    public void start() {
         Thread thread = new Thread(this::watchDevices, "AudioFix Device Watcher");
         thread.setDaemon(true);
         thread.start();
@@ -68,23 +72,32 @@ public final class ClientAudioWatcher {
     @SubscribeEvent
     public void onSoundLoad(SoundLoadEvent event) {
         manager = event.getManager();
-        // 该事件只表示启动了异步加载，不表示加载已经完成。
         nextReload = System.nanoTime() + RELOAD_COOLDOWN;
+    }
+
+    boolean isReady() {
+        try {
+            return !disabled && manager != null && loaded.getBoolean(manager);
+        } catch (IllegalAccessException e) {
+            return false;
+        }
+    }
+
+    void refreshDevices() {
+        if (isReady()) {
+            AudioOutput.refreshDevices();
+        }
+    }
+
+    void selectNextDevice() {
+        AudioOutput.cycle();
+        reloadRequested = true;
     }
 
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END || disabled) {
             return;
-        }
-        Sample sample = latest;
-        if (sample != null && sample != consumed) {
-            consumed = sample;
-            if (sample.success) {
-                changes.observe(sample.id);
-            } else {
-                changes.queryFailed();
-            }
         }
         if (manager == null) {
             return;
@@ -94,16 +107,31 @@ public final class ClientAudioWatcher {
             if (!loaded.getBoolean(manager)) {
                 return;
             }
-            if (reloadingDevice != null) {
+            if (reloading) {
                 changes.applied(reloadingDevice);
-                AudioFix.LOGGER.info("声音系统已重载，默认输出设备：{}", reloadingDevice);
-                reloadingDevice = null;
+                AudioFix.LOGGER.info("声音系统已重载，输出目标：{}", reloadingDevice);
+                reloading = false;
+            }
+            Sample sample = latest;
+            if (sample != null && sample != consumed) {
+                consumed = sample;
+                AudioOutput.refreshDevices();
+                if (sample.success || AudioOutput.isPreferredAvailable()) {
+                    changes.observe(AudioOutput.target(sample.id));
+                } else {
+                    changes.queryFailed();
+                }
             }
             String target = changes.pendingDevice();
-            if (target != null && System.nanoTime() >= nextReload) {
-                AudioFix.LOGGER.info("默认输出设备发生变化，重载声音系统：{}", target);
+            if (reloadRequested || target != null && System.nanoTime() >= nextReload) {
+                if (reloadRequested) {
+                    target = AudioOutput.target(sample == null ? null : sample.id);
+                    reloadRequested = false;
+                }
+                AudioFix.LOGGER.info("输出设备发生变化，重载声音系统：{}", target);
                 manager.reloadSoundSystem();
                 reloadingDevice = target;
+                reloading = true;
                 nextReload = System.nanoTime() + RELOAD_COOLDOWN;
             }
         } catch (IllegalAccessException | RuntimeException e) {

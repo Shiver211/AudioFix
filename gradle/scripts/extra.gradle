@@ -3,3 +3,24 @@
 
 // If you wish to use the default helper methods, uncomment the line below
 // apply from: 'gradle/scripts/helpers.gradle'
+
+tasks.named('sourcesJar').configure {
+    from('third-party') { into 'third-party' }
+}
+
+tasks.named('test').configure {
+    useJUnitPlatform { excludeTags 'openal' }
+}
+
+tasks.register('openalSmokeTest', Test) {
+    description = '使用真实 Windows 音频设备验证内置 OpenAL、名称迁移和重载。'
+    group = 'verification'
+    dependsOn 'testClasses', 'extractNatives2'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath + configurations.lwjgl2Classpath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) })
+    useJUnitPlatform { includeTags 'openal' }
+    systemProperty 'java.library.path', file('run/natives/lwjgl2').absolutePath
+    systemProperty 'file.encoding', 'UTF-8'
+    testLogging { showStandardStreams = true }
+}

@@ -1,0 +1,3 @@
+audiofix.output=输出设备：%s
+audiofix.output.default=跟随系统默认
+audiofix.output.unavailable=%s（已断开，暂用系统默认）

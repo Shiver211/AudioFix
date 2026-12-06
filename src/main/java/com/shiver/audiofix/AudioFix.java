@@ -1,5 +1,8 @@
 package com.shiver.audiofix;
 
+import com.shiver.audiofix.audio.AudioOutput;
+import com.shiver.audiofix.client.ClientAudioWatcher;
+import com.shiver.audiofix.client.SoundOptionsButton;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
@@ -14,8 +17,10 @@ public final class AudioFix {
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         try {
+            AudioOutput.initialize(event.getSuggestedConfigurationFile());
             ClientAudioWatcher watcher = new ClientAudioWatcher();
             MinecraftForge.EVENT_BUS.register(watcher);
+            MinecraftForge.EVENT_BUS.register(new SoundOptionsButton(watcher));
             watcher.start();
         } catch (RuntimeException | LinkageError e) {
             LOGGER.error("AudioFix 初始化失败，自动切换已停用", e);

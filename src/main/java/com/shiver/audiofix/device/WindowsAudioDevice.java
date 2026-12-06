@@ -11,14 +11,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
-/** 使用游戏已有的 JNA 调用 MMDevice API，不额外打包原生库。 */
 public final class WindowsAudioDevice implements DefaultAudioDevice {
     private static final int E_NOTFOUND = 0x80070490;
     private final Ole32 ole32 = Native.loadLibrary("Ole32", Ole32.class);
 
     @Override
     public String readId() {
-        // COM 的初始化、调用与释放都在同一个检测线程上配对完成。
         check(ole32.CoInitializeEx(null, 0), "CoInitializeEx");
         Pointer enumerator = null;
         Pointer device = null;
@@ -30,7 +28,6 @@ public final class WindowsAudioDevice implements DefaultAudioDevice {
                     new Guid("a95664d2-9614-4f35-a746-de8db63617e6"), result), "CoCreateInstance");
             enumerator = result.getValue();
 
-            // IMMDeviceEnumerator::GetDefaultAudioEndpoint，eRender + eMultimedia（与 OpenAL 一致）。
             result = new PointerByReference();
             int status = method(enumerator, 4).invokeInt(new Object[]{enumerator, 0, 1, result});
             if (status == E_NOTFOUND) {
@@ -39,7 +36,6 @@ public final class WindowsAudioDevice implements DefaultAudioDevice {
             check(status, "GetDefaultAudioEndpoint");
             device = result.getValue();
 
-            // IMMDevice::GetId，返回的 UTF-16 字符串由 CoTaskMemFree 释放。
             result = new PointerByReference();
             check(method(device, 5).invokeInt(new Object[]{device, result}), "GetId");
             id = result.getValue();

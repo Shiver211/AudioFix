@@ -10,7 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 
 public final class MacAudioDevice implements DefaultAudioDevice {
-    private final CoreAudio coreAudio = (CoreAudio) Native.loadLibrary("CoreAudio", CoreAudio.class);
+    private final CoreAudio coreAudio = Native.loadLibrary("CoreAudio", CoreAudio.class);
 
     @Override
     public String readId() {
